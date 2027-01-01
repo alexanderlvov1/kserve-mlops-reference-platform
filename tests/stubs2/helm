@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+echo "helm $*" >>"$STUB_LOG"
+case "$1" in
+  list) cat "$STUB_STATE/helm.json" ;;
+  uninstall) jq -c --arg n "$2" 'map(select(.name != $n))' "$STUB_STATE/helm.json" >"$STUB_STATE/helm.new" && mv "$STUB_STATE/helm.new" "$STUB_STATE/helm.json" ;;
+esac
+exit 0

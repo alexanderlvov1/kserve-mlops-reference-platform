@@ -1,0 +1,35 @@
+# Variant vllm-cu12 exactly as run in M0.3b (docs/measurements.md). image/command/args mirror
+# config/serving-variants.env; `make render` asserts the image matches. Applied with `kubectl -n llm-team`.
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: vllm-cu12
+spec:
+  supportedModelFormats:
+    - name: vLLM
+      autoSelect: true
+  containers:
+    - name: kserve-container
+      image: vllm/vllm-openai:v0.8.5.post1@sha256:c48cf118e1e6e39d7790e174d6014f7af5d06f79c2d29d984d11cbe2e8d414e7
+      imagePullPolicy: IfNotPresent
+      command: [python3, -m, vllm.entrypoints.openai.api_server]
+      args:
+        - --model=/mnt/models
+        - --served-model-name={{.Name}}
+        - --port=8080
+        - --max-model-len=1024
+        - --gpu-memory-utilization=0.55
+        - --enforce-eager
+      env:
+        - {name: HF_HOME, value: /tmp}
+        - {name: VLLM_CONFIG_ROOT, value: /tmp}
+      ports:
+        - {containerPort: 8080, protocol: TCP}
+      resources:
+        requests: {cpu: "1", memory: 4Gi, nvidia.com/gpu: "1"}
+        limits: {cpu: "2", memory: 6Gi, nvidia.com/gpu: "1"}
+      volumeMounts:
+        - {name: dshm, mountPath: /dev/shm}
+  volumes:
+    - name: dshm
+      emptyDir: {medium: Memory, sizeLimit: 1Gi}

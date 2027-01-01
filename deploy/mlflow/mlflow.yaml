@@ -1,0 +1,74 @@
+# MLflow (plain manifest; image built in minikube from images/mlflow/Dockerfile). Applied with `kubectl -n llm-team`.
+# Memory: 1Gi OOMKilled, 2Gi sat at the limit (docs/measurements.md M0.6), so 3Gi with --workers=1.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mlflow-db
+  labels: {app: mlflow}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  labels: {app: mlflow}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # one pod at a time on the ReadWriteOnce PVC
+  selector:
+    matchLabels: {app: mlflow}
+  template:
+    metadata:
+      labels: {app: mlflow}
+    spec:
+      enableServiceLinks: false   # the injected MLFLOW_PORT would otherwise collide with MLflow's own env
+      containers:
+        - name: mlflow
+          image: mlflow-s3:3.19.0-boto3
+          imagePullPolicy: Never   # built inside minikube, never pushed
+          command: [mlflow, server]
+          args:
+            - --host=0.0.0.0
+            - --port=5000
+            - --workers=1
+            - --no-serve-artifacts
+            - --default-artifact-root=s3://mlflow/
+            - --backend-store-uri=sqlite:////mlflow-db/mlflow.db
+          env:
+            - {name: MLFLOW_S3_ENDPOINT_URL, value: "http://s3:9000"}
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - {name: MLFLOW_SERVER_DISABLE_SECURITY_MIDDLEWARE, value: "true"}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: s3-creds, key: AWS_ACCESS_KEY_ID}}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: s3-creds, key: AWS_SECRET_ACCESS_KEY}}
+          ports:
+            - {name: http, containerPort: 5000}
+          readinessProbe:
+            httpGet: {path: /health, port: 5000}
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 24
+          resources:
+            requests: {cpu: 250m, memory: 2Gi}
+            limits: {cpu: "2", memory: 3Gi}
+          volumeMounts:
+            - {name: db, mountPath: /mlflow-db}
+      volumes:
+        - name: db
+          persistentVolumeClaim: {claimName: mlflow-db}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  labels: {app: mlflow}
+spec:
+  selector: {app: mlflow}
+  ports:
+    - {name: http, port: 5000, targetPort: 5000}

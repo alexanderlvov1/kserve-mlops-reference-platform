@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Stub kubectl, driven by STUB_* env vars and fixture files in $STUB_FIXTURES/<kind>_<name>.
+args="$*"
+case $args in
+  *"config current-context"*) echo "${STUB_CONTEXT:-minikube}" ;;
+  *"get nodes"*) echo "${STUB_GPU-1}" ;;
+  *"wait --for=condition=Available"*) [[ -z ${STUB_CERT_DOWN:-} ]] ;;
+  *"get resourcequota"*) [[ -z ${STUB_QUOTA_MISSING:-} ]] && echo "${STUB_QUOTA_USED-0}" ;;
+  *"get pods"*) printf '%b' "${STUB_PODS:-}" ;;
+  *" get "*)
+    set -- $args
+    while [[ $1 != get ]]; do shift; done
+    f="${STUB_FIXTURES:-/nonexistent}/${2}_${3}"
+    if [[ -f $f ]]; then cat "$f"; else echo "Error from server (NotFound): $2 \"$3\" not found" >&2; exit 1; fi ;;
+  *) echo "stub kubectl: unhandled: $args" >&2; exit 99 ;;
+esac

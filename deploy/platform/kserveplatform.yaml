@@ -1,0 +1,20 @@
+# Singleton KServePlatform. The operator bootstraps namespace llm-team and its ResourceQuota from this entry.
+# Without `quota` the operator creates no ResourceQuota (and the single-GPU guard is gone): keep it explicit.
+apiVersion: platform.kserveplatform.io/v1alpha1
+kind: KServePlatform
+metadata:
+  name: default
+spec:
+  version: v0.21.0
+  profile: local
+  deploymentMode: RawDeployment
+  gpu:
+    enabled: true
+  observability:
+    enabled: false
+  namespaces:
+    - name: llm-team
+      quota:
+        cpu: "8"
+        memory: "14Gi"
+        gpu: "1"

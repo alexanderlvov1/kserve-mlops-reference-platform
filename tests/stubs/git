@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+case $* in
+  *ls-remote*) [[ -z ${STUB_GIT_FAIL:-} ]] && echo "${STUB_GIT_HEAD:-2be60072566cde9718feed14f4a8cddca81dfe07}	HEAD" ;;
+  *rev-parse*) echo "${STUB_GIT_HEAD:-2be60072566cde9718feed14f4a8cddca81dfe07}" ;;
+  *) echo "stub git: unhandled: $*" >&2; exit 99 ;;
+esac

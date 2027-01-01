@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Tiny stub: $STUB_STATE/objects lists live objects (kind/name per line); every call is logged to $STUB_LOG.
+echo "kubectl $*" >>"$STUB_LOG"
+args=" $* "
+objs="$STUB_STATE/objects"
+[ "$args" = " config current-context " ] && { echo "${STUB_CONTEXT:-minikube}"; exit 0; }
+case "$args" in *"all,"*) [ -z "${STUB_GET_FAIL:-}" ] || { echo "error: server unavailable" >&2; exit 1; } ;; esac
+case "$args" in
+  *" delete "*)
+    for a in "$@"; do case "$a" in */*) grep -vxF "$a" "$objs" >"$objs.new"; mv "$objs.new" "$objs";; esac; done ;;
+  *"jsonpath={.status.used"*) echo "${STUB_GPU_USED:-0}" ;;
+  *" get "*"-o name"*)
+    for a in "$@"; do
+      case "$a" in
+        all,*) cat "$objs" ;;
+        inferenceservice) grep '^inferenceservice/' "$objs" ;;
+        */*) grep -xF "$a" "$objs" ;;
+      esac
+    done ;;
+esac
+exit 0

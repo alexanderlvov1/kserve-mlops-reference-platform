@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+case $1 in
+  info) [[ -z ${STUB_DOCKER_DOWN:-} ]] ;;
+  inspect) echo "${STUB_MINIKUBE_MEM_B-16852713472}" ;;
+  *) echo "stub docker: unhandled: $*" >&2; exit 99 ;;
+esac

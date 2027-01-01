@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+echo "minikube $*" >>"$STUB_LOG"
+[ "$1 $2" = "image ls" ] && cat "$STUB_STATE/images"
+exit 0

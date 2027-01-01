@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Shared helpers. Source this file; it does not change shell options.
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+log() { printf '%s\n' "$*" >&2; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+load_env() {
+  local f
+  for f in versions.env serving-variants.env lifecycle.env; do
+    # shellcheck disable=SC1090
+    source "$ROOT/config/$f"
+  done
+}
+
+# require_minikube_context: mutating scripts only act on the user's minikube.
+require_minikube_context() {
+  local c
+  c=$(kubectl config current-context) || die "no kubectl context"
+  [[ $c == minikube ]] || die "kubectl context is '$c', expected 'minikube'; refusing to continue"
+}
+
+# wait_for <timeout_s> <desc> <cmd...>: retry cmd until it succeeds.
+wait_for() {
+  local timeout=$1 desc=$2 start=$SECONDS
+  shift 2
+  until "$@" >/dev/null 2>&1; do
+    ((SECONDS - start < timeout)) || die "timeout after ${timeout}s waiting for $desc"
+    sleep "${WAIT_INTERVAL:-2}"
+  done
+}
+
+# mint_run_id <variant>: yyyymmdd-hhmmss-<variant>, DNS-1123 safe, <= 40 chars.
+mint_run_id() {
+  local v
+  v=$(printf '%s' "$1" | tr '[:upper:]_' '[:lower:]-' | tr -cd 'a-z0-9-')
+  v=${v:0:24}
+  v=${v%-}
+  printf '%s-%s\n' "$(date +%Y%m%d-%H%M%S)" "$v"
+}
+
+# gpu_free_once <ns>: die if quota unreadable; return 1 while the GPU is in use.
+gpu_free_once() {
+  local ns=$1 used pods
+  used=$(kubectl -n "$ns" get resourcequota kserve-platform-quota \
+    -o jsonpath='{.status.used.requests\.nvidia\.com/gpu}' 2>/dev/null) ||
+    die "ResourceQuota kserve-platform-quota not found in $ns (GPU guard missing)"
+  [[ -n $used ]] || die "ResourceQuota kserve-platform-quota in $ns has no used requests.nvidia.com/gpu"
+  [[ $used == 0 ]] || return 1
+  # One line per pod: "<phase> <gpu requests/limits of all containers>". Deleting pods keep their phase.
+  pods=$(kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.status.phase}{" "}{range .spec.initContainers[*]}{.resources.requests.nvidia\.com/gpu}{.resources.limits.nvidia\.com/gpu}{" "}{end}{range .spec.containers[*]}{.resources.requests.nvidia\.com/gpu}{.resources.limits.nvidia\.com/gpu}{" "}{end}{"\n"}{end}') || die "could not list pods in $ns"
+  if awk '($1=="Pending"||$1=="Running") && /[1-9]/ {busy=1} END{exit !busy}' <<<"$pods"; then
+    return 1
+  fi
+}
+
+# wait_gpu_free <ns> [timeout_s=120]
+wait_gpu_free() {
+  local ns=$1 timeout=${2:-120} start=$SECONDS
+  until gpu_free_once "$ns"; do
+    ((SECONDS - start < timeout)) || die "GPU in $ns still in use after ${timeout}s"
+    sleep "${WAIT_INTERVAL:-2}"
+  done
+}

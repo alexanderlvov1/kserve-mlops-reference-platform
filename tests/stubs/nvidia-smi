@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+[[ -z ${STUB_NO_NVIDIA_SMI:-} ]] || exit 9
+case $* in
+  *--query-gpu*) echo "${STUB_DRIVER-555.97}" ;;
+  *) echo "| NVIDIA-SMI ${STUB_DRIVER-555.97}   Driver Version: ${STUB_DRIVER-555.97}   CUDA Version: ${STUB_CUDA-12.5} |" ;;
+esac

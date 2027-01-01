@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+case $1 in
+  status) [[ -z ${STUB_MINIKUBE_DOWN:-} ]] ;;
+  *) echo "stub minikube: unhandled: $*" >&2; exit 99 ;;
+esac

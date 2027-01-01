@@ -1,0 +1,69 @@
+# SeaweedFS S3 server (MinIO images are not pullable, docs/measurements.md M0.7). Applied with `kubectl -n llm-team`.
+# image and args mirror S3_IMAGE / S3_ARGS in config/versions.env; `make render` asserts they match.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: s3-data
+  labels: {app: s3}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: s3
+  labels: {app: s3}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate   # one pod at a time on the ReadWriteOnce PVC
+  selector:
+    matchLabels: {app: s3}
+  template:
+    metadata:
+      labels: {app: s3}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: s3
+          image: chrislusf/seaweedfs@sha256:0a796e4ce986c7ebe3993de8b356ef5c702fe113f18ce999b82f872170e98bae
+          imagePullPolicy: IfNotPresent
+          args:
+            - server
+            - -dir=/data
+            - -s3
+            - -s3.port=9000
+            - -ip.bind=0.0.0.0
+            - -s3.config=/etc/seaweedfs-s3/s3.json
+            - -master.volumeSizeLimitMB=512
+            - -volume.max=40
+          ports:
+            - {name: s3, containerPort: 9000}
+          readinessProbe:
+            tcpSocket: {port: 9000}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+            - {name: s3-config, mountPath: /etc/seaweedfs-s3, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: s3-data}
+        - name: s3-config
+          secret: {secretName: s3-config}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+  labels: {app: s3}
+spec:
+  selector: {app: s3}
+  ports:
+    - {name: s3, port: 9000, targetPort: 9000}
