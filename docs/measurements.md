@@ -225,3 +225,21 @@ Three reviewers (architect, security, code) found masked-failure checks and miss
 - AC2b re-run on the final manifests: `make foundation` took 27 s, snapshots and both image IDs (operator, mlflow-s3) identical.
 
 Still NOT verified (tracked for M2/M3): the `llm-sa` -> `s3-creds` annotation -> env injection path (needs an InferenceService); render limit-sum uses plan constants for job Pods until M2 manifests exist; S3 keys visible in check-pod env; no pod securityContext or NetworkPolicy; MLflow runs without auth and with its security middleware disabled (in-cluster dev only); SeaweedFS master/volume/filer ports unauthenticated inside the pod network; `out/` logs are gitignored; test objects `m1-*` remain in MLflow and the models bucket.
+
+## M2 results (2027-01-01)
+Live on the user's minikube, one RTX 4050 (5038 MiB free at start). Trainer image `trainer-cu124:cf1dde3aeeaa` built inside minikube; base model seeded to `s3://models/base/7ae557604adf67be50417f59c2c2f167def9a775/` (7 files, 1 Gi limit enough).
+| Check | Result |
+|---|---|
+| AC3 good: full 3 epochs, batch 4 x accum 2 | `peak_vram_mb` 2258 (ceiling 3072); finetune pod restartCount 0, no OOMKill |
+| AC3 bad | `peak_vram_mb` 2578 (ceiling 3072) |
+| AC4 good (run `20270101-133250-good`) | em_base 0.0, em_adapter 100.0, delta 100 pp, `gate=pass` |
+| AC4 bad (run `20270101-133438-bad`) | em_base 0.0, em_adapter 0.0, delta 0 pp, `gate=fail` |
+| Three repeated evals (good) | result JSON identical in all three |
+| em_base <= 70 | yes (0.0) |
+U29 re-check: base em is 0 mainly due to key case alone: 77 of 100 base answers match the format except for letter case (`Name=` vs `name=`). Kept as is: the gate needs the adapter to learn the exact format. Caveat: em_adapter 100 on a 300-example synthetic task means the gate is easy to pass; the negative variant (bad targets) is what shows it discriminates.
+Finding: `kubectl get events -o jsonpath='{.items[-1:]...}'` errors on an empty list (real kubectl); the offline stub had hidden it. Now `-o json | jq`, and the stub emits JSON.
+Not verified: GPU eval/finetune with Windows holding more VRAM; AMD/Intel; eval 4Gi under load beyond these runs (no OOMKill seen).
+
+### M2 Phase 4 fixes (2027-01-01)
+Architect APPROVE (WATCH), security no blockers, code APPROVE. Fixed: trainer image tag now includes `TRAINER_BASE`; `run-job.sh` refuses to replace a still-running Job and deletes a timed-out Job (it held the GPU); eval requires a FINISHED fine-tune run with `peak_vram_mb` and the same `QWEN_REVISION`; finetune sets tag `ac3_vram` and fails above the 3072 MiB ceiling. Re-run live (rebuilt image): run `20270101-133944-good` peak 2258 MiB, `gate=pass`, repeated eval OK. Wording note: "identical" means the printed summary JSON (em_*, gate, counts) was equal in three evals; `result.json` samples were not saved per run.
+Open (backlog, not fixed): `em_base` > 70 is only a warning; stub kubectl does not check argument strings; Jobs run as root with default SA token and no securityContext; requirements.lock pins direct dependencies only (no hashes), base image by tag; shared ConfigMap `lifecycle-code`; last micro-batch of an epoch is scaled by 1/accum; NS and numeric env not validated before envsubst; `download_prefix` not confined to dest; no linter (shellcheck/ruff) installed.

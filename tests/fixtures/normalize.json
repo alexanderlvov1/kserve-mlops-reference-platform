@@ -1,0 +1,104 @@
+[
+ {
+  "name": "exact answer",
+  "raw": "name=Anna;city=Paris;year=2023",
+  "normalized": "name=Anna;city=Paris;year=2023",
+  "matches": true
+ },
+ {
+  "name": "city with spaces",
+  "raw": "name=Bruno;city=Rio de Janeiro;year=1999",
+  "normalized": "name=Bruno;city=Rio de Janeiro;year=1999",
+  "matches": true
+ },
+ {
+  "name": "leading blank lines and indentation",
+  "raw": "\n\n   name=Clara;city=Oslo;year=1987  \n",
+  "normalized": "name=Clara;city=Oslo;year=1987",
+  "matches": true
+ },
+ {
+  "name": "CRLF and tabs",
+  "raw": "\t name=David;city=Rome;year=2001\r\nextra line\r\n",
+  "normalized": "name=David;city=Rome;year=2001",
+  "matches": true
+ },
+ {
+  "name": "only the first non-empty line counts",
+  "raw": "name=Elena;city=Lyon;year=1960\nname=Other;city=X;year=1111",
+  "normalized": "name=Elena;city=Lyon;year=1960",
+  "matches": true
+ },
+ {
+  "name": "capitalised keys (base model, U29) must not match",
+  "raw": "Name=Anna;City=Paris;Year=2023.",
+  "normalized": "Name=Anna;City=Paris;Year=2023.",
+  "matches": false
+ },
+ {
+  "name": "capitalised keys without the dot must not match",
+  "raw": "Name=Anna;City=Paris;Year=2023",
+  "normalized": "Name=Anna;City=Paris;Year=2023",
+  "matches": false
+ },
+ {
+  "name": "trailing period must not match",
+  "raw": "name=Anna;city=Paris;year=2023.",
+  "normalized": "name=Anna;city=Paris;year=2023.",
+  "matches": false
+ },
+ {
+  "name": "bad variant format must not match",
+  "raw": "Paris, Anna (2023)",
+  "normalized": "Paris, Anna (2023)",
+  "matches": false
+ },
+ {
+  "name": "three-digit year must not match",
+  "raw": "name=Anna;city=Paris;year=203",
+  "normalized": "name=Anna;city=Paris;year=203",
+  "matches": false
+ },
+ {
+  "name": "answer after a preamble line does not count",
+  "raw": "Sure!\nname=Anna;city=Paris;year=2023",
+  "normalized": "Sure!",
+  "matches": false
+ },
+ {
+  "name": "empty output",
+  "raw": "",
+  "normalized": "",
+  "matches": false
+ },
+ {
+  "name": "whitespace only",
+  "raw": " \t\r\n \n",
+  "normalized": "",
+  "matches": false
+ },
+ {
+  "name": "inner spaces kept",
+  "raw": "  a  b  ",
+  "normalized": "a  b",
+  "matches": false
+ },
+ {
+  "name": "non-ASCII space is not stripped",
+  "raw": " name=Anna;city=Paris;year=2023",
+  "normalized": " name=Anna;city=Paris;year=2023",
+  "matches": false
+ },
+ {
+  "name": "lowercase name must not match",
+  "raw": "name=anna;city=Paris;year=2023",
+  "normalized": "name=anna;city=Paris;year=2023",
+  "matches": false
+ },
+ {
+  "name": "non-ASCII letter must not match",
+  "raw": "name=Zoë;city=Paris;year=2023",
+  "normalized": "name=Zoë;city=Paris;year=2023",
+  "matches": false
+ }
+]

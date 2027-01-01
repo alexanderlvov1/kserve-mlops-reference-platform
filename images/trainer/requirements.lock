@@ -1,0 +1,12 @@
+# Trainer pins (config/versions.env TRAINER_TORCH, TRAINER_TORCH_INDEX, TRAINER_PY_PINS); `make render` asserts they match.
+# torch comes from the CUDA 12.4 index (driver 555.97 / CUDA 12.5 runs cu124, M0.3a); everything else from PyPI.
+# Direct dependencies only: transitive versions are recorded per image in /opt/trainer-freeze.txt (logged to MLflow).
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+numpy==1.26.4
+transformers==4.51.3
+peft==0.15.2
+accelerate==1.6.0
+# MLflow client matching the server (MLFLOW_VERSION) and boto3 as in images/mlflow.
+mlflow-skinny==3.19.0
+boto3==1.45.11

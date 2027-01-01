@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Offline manifest checks (no cluster): envsubst every template with dummy values, parse all YAML/JSON, assert
-# explicit requests/limits, the KServePlatform quota/GPU settings and the co-running memory-limit sum.
+# Offline manifest checks (no cluster): envsubst every template (deploy/ and jobs/) with dummy values, parse all
+# YAML/JSON, assert explicit requests/limits, the KServePlatform quota/GPU settings, the co-running memory-limit sum
+# (read from the serving runtime and Job manifests) and that images/trainer/requirements.lock mirrors TRAINER_*.
 # Usage: scripts/render.sh [REPO_ROOT]   (REPO_ROOT lets tests point it at a mutated copy)
 set -euo pipefail
 
@@ -14,21 +15,26 @@ for f in "$ROOT"/config/*.env; do source "$f"; done
 set +a
 
 export S3_ACCESS_KEY=dummyaccesskey S3_SECRET_KEY=dummysecretkey S3_REGION=us-east-1
-VARS='${S3_ACCESS_KEY} ${S3_SECRET_KEY} ${S3_REGION}'
+export RUN_ID=render-check TRAINER_IMAGE="${TRAINER_IMAGE_REPO}:render" CODE_SHA256=render
+VARS='${S3_ACCESS_KEY} ${S3_SECRET_KEY} ${S3_REGION} ${RUN_ID} ${VARIANT} ${TRAINER_IMAGE} ${QWEN_MODEL}'
+VARS+=' ${QWEN_REVISION} ${TRAINER_BATCH} ${TRAINER_GRAD_ACCUM} ${DATA_SEED} ${DATA_N_TRAIN} ${DATA_N_HELDOUT}'
+VARS+=' ${GATE_MARGIN_PP} ${CODE_SHA256}'
 
+# Output names keep the path (jobs/eval/job.yaml.tmpl -> jobs_eval_job.yaml) so equal basenames do not collide.
 while IFS= read -r -d '' t; do
-  dest="$OUT/$(basename "${t%.tmpl}")"
-  envsubst "$VARS" <"$t" >"$dest"
-done < <(find "$ROOT/deploy" -name '*.tmpl' -print0)
+  rel="${t#"$ROOT"/}"
+  envsubst "$VARS" <"$t" >"$OUT/$(tr / _ <<<"${rel%.tmpl}")"
+done < <(find "$ROOT/deploy" "$ROOT/jobs" -name '*.tmpl' -print0)
 while IFS= read -r -d '' y; do
-  cp "$y" "$OUT/$(basename "$y")"
+  rel="${y#"$ROOT"/}"
+  cp "$y" "$OUT/$(tr / _ <<<"$rel")"
 done < <(find "$ROOT/deploy" -name '*.yaml' -print0)
 
-python3 -I - "$OUT" <<'PY'
+python3 -I - "$OUT" "$ROOT" <<'PY'
 import glob, json, os, shlex, sys
 import yaml
 
-out = sys.argv[1]
+out, root = sys.argv[1], sys.argv[2]
 env = os.environ
 errors = []
 
@@ -146,15 +152,40 @@ try:
     if rt["resources"]["limits"].get("nvidia.com/gpu") != "1":
         fail("serving runtime must limit nvidia.com/gpu to 1")
 
-    # Co-running memory-limit sum. Job manifests do not exist until M2: their limits are the plan's defaults.
-    # Every term inside max() must be a GPU workload (plan caveat 1); only serving has a manifest for now.
-    terms = {"serving": qty(rt["resources"]["limits"]["memory"]),
-             "finetune": 6 * GI, "eval": 4 * GI, "promote": 6 * GI}
-    mx = max(terms.values())
-    total = qty(s3["resources"]["limits"]["memory"]) + qty(ml["resources"]["limits"]["memory"]) + mx + 1 * GI
-    print(f"memory-limit sum: s3 + mlflow + max({', '.join(terms)}) + seed/copy = {total / GI:.2f}Gi (max <= 11Gi)")
+    # Co-running pods in llm-team: s3 + mlflow + one GPU workload + the seed/copy Job. The quota's GPU limit of 1
+    # makes the GPU workloads mutually exclusive, so only their max() counts; every term inside max() must
+    # therefore request nvidia.com/gpu (plan caveat 1), and the seed/copy Job, counted outside max(), must not.
+    # promote has no manifest until M3: its term is the plan's 6Gi and is not GPU-checked yet.
+    gpu_terms = {"serving": rt,
+                 "finetune": limit("Job", f"finetune-{env['RUN_ID']}"),
+                 "eval": limit("Job", f"eval-{env['RUN_ID']}")}
+    seed = limit("Job", "seed-base")
+    for term, c in gpu_terms.items():
+        r = c["resources"]
+        if str(r.get("requests", {}).get("nvidia.com/gpu")) != "1" or str(r["limits"].get("nvidia.com/gpu")) != "1":
+            fail(f"{term}: every term inside max() must request and limit nvidia.com/gpu: 1")
+    if "nvidia.com/gpu" in seed["resources"].get("requests", {}) or "nvidia.com/gpu" in seed["resources"]["limits"]:
+        fail("seed-base Job must not request nvidia.com/gpu (it is counted outside max())")
+    mem = lambda c, side="limits": qty(c["resources"][side]["memory"])
+    cpu = lambda c: qty(c["resources"]["requests"]["cpu"])
+    terms = {t: mem(c) for t, c in gpu_terms.items()}
+    terms["promote"] = 6 * GI
+    total = mem(s3) + mem(ml) + max(terms.values()) + mem(seed)
+    print(f"memory-limit sum: s3 + mlflow + max({', '.join(f'{t} {v / GI:g}Gi' for t, v in terms.items())})"
+          f" + seed-base = {total / GI:.2f}Gi (max <= 11Gi)")
     if total > 11 * GI:
         fail(f"memory-limit sum {total / GI:.2f}Gi exceeds 11Gi")
+    # The same co-running set must fit the llm-team quota (requests): 14Gi memory, 8 CPU.
+    req_mem = mem(s3, "requests") + mem(ml, "requests") + max(mem(c, "requests") for c in gpu_terms.values()) \
+        + mem(seed, "requests")
+    req_cpu = cpu(s3) + cpu(ml) + max(cpu(c) for c in gpu_terms.values()) + cpu(seed)
+    print(f"co-running requests: {req_mem / GI:.2f}Gi memory (quota 14Gi), {req_cpu:g} CPU (quota 8)")
+    if req_mem > 14 * GI or req_cpu > 8:
+        fail(f"co-running requests {req_mem / GI:.2f}Gi / {req_cpu:g} CPU exceed the 14Gi / 8 CPU quota")
+    for j in ("seed-base", f"finetune-{env['RUN_ID']}", f"eval-{env['RUN_ID']}"):
+        c = limit("Job", j)
+        if c["image"] != env["TRAINER_IMAGE"] or c.get("imagePullPolicy") != "Never":
+            fail(f"Job {j} must run ${{TRAINER_IMAGE}} with imagePullPolicy Never")
 except KeyError as e:
     fail(f"expected object or field missing: {e}")
 
@@ -164,6 +195,34 @@ if not sec or sec["metadata"]["annotations"].get("serving.kserve.io/s3-endpoint"
     fail("Secret s3-creds must carry serving.kserve.io/s3-endpoint: s3:9000")
 if ("ServiceAccount", "llm-sa") not in by:
     fail("ServiceAccount llm-sa missing")
+
+# Trainer lock mirrors config/versions.env (TRAINER_TORCH, TRAINER_TORCH_INDEX, TRAINER_PY_PINS).
+try:
+    lines = [l.strip() for l in open(os.path.join(root, "images/trainer/requirements.lock")) if l.strip()
+             and not l.startswith("#")]
+    pins = dict(l.split("==", 1) for l in lines if "==" in l)
+    cuda_tag = env["TRAINER_TORCH_INDEX"].rstrip("/").rsplit("/", 1)[1]
+    if f"--extra-index-url {env['TRAINER_TORCH_INDEX']}" not in lines:
+        fail("requirements.lock lacks --extra-index-url TRAINER_TORCH_INDEX")
+    if pins.get("torch") != f"{env['TRAINER_TORCH']}+{cuda_tag}":
+        fail(f"requirements.lock torch {pins.get('torch')!r} != TRAINER_TORCH+{cuda_tag}")
+    for spec in env["TRAINER_PY_PINS"].split():
+        if "==" in spec:
+            pkg, want = spec.split("==", 1)
+            if pins.get(pkg) != want:
+                fail(f"requirements.lock {pkg} {pins.get(pkg)!r} does not match TRAINER_PY_PINS {spec}")
+        elif "<" in spec:
+            pkg, bound = spec.split("<", 1)
+            have = pins.get(pkg, "")
+            if not have or int(have.split(".")[0]) >= int(bound):
+                fail(f"requirements.lock {pkg} {have!r} does not satisfy TRAINER_PY_PINS {spec}")
+        else:
+            fail(f"TRAINER_PY_PINS entry {spec!r}: only == and <MAJOR are supported")
+    unpinned = [l for l in lines if not l.startswith("--") and "==" not in l]
+    if unpinned:
+        fail(f"requirements.lock has unpinned lines: {unpinned}")
+except (OSError, KeyError, ValueError) as e:
+    fail(f"trainer lock check: {e}")
 
 if errors:
     print("RENDER FAIL:\n  " + "\n  ".join(errors))

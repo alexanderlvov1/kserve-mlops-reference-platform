@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Stateful stub for tests/run_job_test.sh. Every call is appended to $STUB_LOG.
+# Sequence files in $STUB_STATE: each read returns the first line and drops it; the last line sticks.
+#   quota   used requests.nvidia.com/gpu per read (file absent -> NotFound)
+#   pods    pod listing in gpu_free_once format per read ("\n" escapes expanded; empty line = no pods)
+#   job     "<active>|<True condition types>" per read
+#   events  newest FailedCreate message per read (empty line = none)
+# A pod with a deletionTimestamp keeps its phase (Running), so a terminating GPU pod is listed as "Running 1".
+echo "kubectl $*" >>"$STUB_LOG"
+pop() {
+  local f="$STUB_STATE/$1"
+  head -n1 "$f"
+  if [ "$(wc -l <"$f")" -gt 1 ]; then sed -i 1d "$f"; fi
+}
+case " $* " in
+  *" config current-context "*) echo "${STUB_CONTEXT:-minikube}" ;;
+  *" get resourcequota "*)
+    [ -f "$STUB_STATE/quota" ] || { echo 'Error from server (NotFound): resourcequotas "kserve-platform-quota" not found' >&2; exit 1; }
+    printf '%s' "$(pop quota)" ;;
+  *" get pods "*) printf '%b' "$(pop pods)" ;;
+  *" create configmap "*) printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: lifecycle-code}\n' ;;
+  *" apply "*)
+    { cat; echo "---"; } >>"$STUB_STATE/applied"
+    case " $* " in *jsonpath*) printf 'uid-1' ;; esac ;;
+  *" delete job "*) ;;
+  # pre-apply lookup of an older Job of the same name: STUB_STATE/oldjob holds its condition types (absent file = no such Job)
+  *" get job "*"-o jsonpath={.status.conditions"*) cat "$STUB_STATE/oldjob" ;;
+  *" get job "*"-o jsonpath="*) printf '%s' "$(pop job)" ;;
+  *" get job "*) [ -f "$STUB_STATE/oldjob" ] ;;
+  *" get events "*) m="$(pop events)"; jq -nc --arg m "$m" 'if $m=="" then {items:[]} else {items:[{message:$m}]} end' ;;
+  *" logs "*) echo "stub logs" ;;
+  *) echo "stub kubectl: unhandled: $*" >&2; exit 99 ;;
+esac

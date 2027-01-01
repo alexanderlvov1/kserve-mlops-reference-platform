@@ -1,0 +1,49 @@
+# Eval Job (GPU): base vs adapter exact-match and gate. Rendered by scripts/run-job.sh with envsubst;
+# applied with `kubectl -n llm-team`.
+# Memory limit 4Gi is the eval term of the co-running limit-sum that `make render` asserts (<= 11Gi).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: eval-${RUN_ID}
+  labels: {app.kubernetes.io/part-of: llm-lifecycle, lifecycle/step: eval, lifecycle/run-id: ${RUN_ID}}
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: llm-lifecycle, lifecycle/step: eval, lifecycle/run-id: ${RUN_ID}}
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      containers:
+        - name: eval
+          image: ${TRAINER_IMAGE}
+          imagePullPolicy: Never   # built inside minikube, never pushed
+          command: [python, /app/evaluate.py]
+          env:
+            - {name: RUN_ID, value: "${RUN_ID}"}
+            - {name: QWEN_REVISION, value: "${QWEN_REVISION}"}
+            - {name: BASE_URI, value: "s3://models/base/${QWEN_REVISION}/"}
+            - {name: GATE_MARGIN_PP, value: "${GATE_MARGIN_PP}"}
+            - {name: PYTHONPATH, value: /app}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - {name: HF_HOME, value: /tmp/hf}
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: MLFLOW_TRACKING_URI, value: "http://mlflow:5000"}
+            - {name: MLFLOW_S3_ENDPOINT_URL, value: "http://s3:9000"}
+            - {name: AWS_ENDPOINT_URL, value: "http://s3:9000"}
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: s3-creds, key: AWS_ACCESS_KEY_ID}}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: s3-creds, key: AWS_SECRET_ACCESS_KEY}}
+          resources:
+            requests: {cpu: "1", memory: 3Gi, nvidia.com/gpu: "1"}
+            limits: {cpu: "4", memory: 4Gi, nvidia.com/gpu: "1"}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: code
+          configMap: {name: lifecycle-code}
+        - name: tmp
+          emptyDir: {sizeLimit: 6Gi}

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Stub for tests/run_job_test.sh: $STUB_STATE/images lists node images; "image build -t X" adds X
+# unless STUB_BUILD_NOOP is set.
+echo "minikube $*" >>"$STUB_LOG"
+case "$1 $2" in
+  "image ls") cat "$STUB_STATE/images" ;;
+  "image build")
+    [ -n "${STUB_BUILD_NOOP:-}" ] && exit 0
+    while [ $# -gt 0 ]; do [ "$1" = -t ] && echo "docker.io/library/$2" >>"$STUB_STATE/images"; shift; done ;;
+  *) echo "stub minikube: unhandled: $*" >&2; exit 99 ;;
+esac

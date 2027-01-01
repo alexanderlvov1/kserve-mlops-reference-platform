@@ -1,0 +1,45 @@
+# Seed Job (CPU): copy the pinned base model from Hugging Face to s3://models/base/<revision>/.
+# Rendered by scripts/run-job.sh with envsubst; applied with `kubectl -n llm-team`.
+# No GPU: it is the seed/copy term (1Gi) added outside max() in the limit-sum that `make render` asserts.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: seed-base
+  labels: {app.kubernetes.io/part-of: llm-lifecycle, lifecycle/step: seed-base}
+spec:
+  backoffLimit: 1
+  template:
+    metadata:
+      labels: {app.kubernetes.io/part-of: llm-lifecycle, lifecycle/step: seed-base}
+    spec:
+      restartPolicy: Never
+      enableServiceLinks: false
+      containers:
+        - name: seed-base
+          image: ${TRAINER_IMAGE}
+          imagePullPolicy: Never   # built inside minikube, never pushed
+          command: [python, /app/seed.py]
+          env:
+            - {name: QWEN_MODEL, value: "${QWEN_MODEL}"}
+            - {name: QWEN_REVISION, value: "${QWEN_REVISION}"}
+            - {name: PYTHONPATH, value: /app}
+            - {name: PYTHONUNBUFFERED, value: "1"}
+            - {name: HF_HOME, value: /tmp/hf}
+            - {name: HF_HUB_DISABLE_TELEMETRY, value: "1"}
+            - {name: AWS_ENDPOINT_URL, value: "http://s3:9000"}
+            - {name: AWS_DEFAULT_REGION, value: us-east-1}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom: {secretKeyRef: {name: s3-creds, key: AWS_ACCESS_KEY_ID}}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom: {secretKeyRef: {name: s3-creds, key: AWS_SECRET_ACCESS_KEY}}
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: code, mountPath: /app, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: code
+          configMap: {name: lifecycle-code}
+        - name: tmp
+          emptyDir: {sizeLimit: 4Gi}

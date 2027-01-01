@@ -44,8 +44,8 @@ gpu_free_once() {
   local ns=$1 used pods
   used=$(kubectl -n "$ns" get resourcequota kserve-platform-quota \
     -o jsonpath='{.status.used.requests\.nvidia\.com/gpu}' 2>/dev/null) ||
-    die "ResourceQuota kserve-platform-quota not found in $ns (GPU guard missing)"
-  [[ -n $used ]] || die "ResourceQuota kserve-platform-quota in $ns has no used requests.nvidia.com/gpu"
+    die "GPU quota missing: ResourceQuota kserve-platform-quota not found in $ns"
+  [[ -n $used ]] || die "GPU quota missing: ResourceQuota kserve-platform-quota in $ns has no used requests.nvidia.com/gpu"
   [[ $used == 0 ]] || return 1
   # One line per pod: "<phase> <gpu requests/limits of all containers>". Deleting pods keep their phase.
   pods=$(kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.status.phase}{" "}{range .spec.initContainers[*]}{.resources.requests.nvidia\.com/gpu}{.resources.limits.nvidia\.com/gpu}{" "}{end}{range .spec.containers[*]}{.resources.requests.nvidia\.com/gpu}{.resources.limits.nvidia\.com/gpu}{" "}{end}{"\n"}{end}') || die "could not list pods in $ns"
@@ -61,4 +61,30 @@ wait_gpu_free() {
     ((SECONDS - start < timeout)) || die "GPU in $ns still in use after ${timeout}s"
     sleep "${WAIT_INTERVAL:-2}"
   done
+}
+
+# trainer_image: $TRAINER_IMAGE_REPO:<first 12 hex of sha256(TRAINER_BASE + Dockerfile + requirements.lock)> (needs load_env).
+trainer_image() {
+  local h
+  h=$({ printf '%s\n' "$TRAINER_BASE"; cat "$ROOT/images/trainer/Dockerfile" "$ROOT/images/trainer/requirements.lock"; } | sha256sum) ||
+    die "cannot hash images/trainer"
+  printf '%s:%s\n' "$TRAINER_IMAGE_REPO" "${h:0:12}"
+}
+
+# Smoke format check; same pattern as TARGET_RE in jobs/common/prompting.py.
+TARGET_RE='^name=[A-Z][a-z]+;city=[A-Za-z ]+;year=[0-9]{4}$'
+
+# normalize <text>: first line that is non-empty after stripping ASCII whitespace, stripped ('' if none).
+# Mirrors normalize() in jobs/common/prompting.py; tests/normalize_parity_test.sh checks both on shared fixtures.
+normalize() {
+  local line ws=$' \t\r\v\f'
+  while IFS= read -r line; do
+    line=${line#"${line%%[!"$ws"]*}"}
+    line=${line%"${line##*[!"$ws"]}"}
+    if [[ -n $line ]]; then
+      printf '%s\n' "$line"
+      return 0
+    fi
+  done <<<"$1"
+  printf '\n'
 }
