@@ -1,0 +1,23 @@
+# InferenceService for the production model version (AC5). Rendered by scripts/serving.sh up with envsubst:
+#   ISVC_NAME (config/lifecycle.env), SERVING_RUNTIME (= SERVING_VARIANT, a namespaced ServingRuntime from
+#   deploy/serving/runtime-<variant>.yaml), MODEL_FORMAT (<VARIANT>_MODEL_FORMAT), PROD_URI and PROD_VERSION
+#   (alias production, resolved by scripts/registry.sh). Applied with `kubectl -n llm-team`.
+# Resources equal the runtime's: GPU 1 and memory limit 6Gi, the serving term of the co-running limit-sum (<= 11Gi)
+# that `make render` asserts. llm-sa carries Secret s3-creds, whose annotations point the storage initializer at
+# the in-cluster S3 (M0.5 / M1).
+apiVersion: serving.kserve.io/v1beta1
+kind: InferenceService
+metadata:
+  name: ${ISVC_NAME}
+  labels: {app.kubernetes.io/part-of: llm-lifecycle, lifecycle/model-version: "${PROD_VERSION}"}
+spec:
+  predictor:
+    deploymentStrategy: {type: Recreate}   # one GPU: a rolling update would need a second GPU pod and stall on the quota
+    serviceAccountName: llm-sa
+    model:
+      modelFormat: {name: ${MODEL_FORMAT}}
+      runtime: ${SERVING_RUNTIME}
+      storageUri: ${PROD_URI}
+      resources:
+        requests: {cpu: "1", memory: 4Gi, nvidia.com/gpu: "1"}
+        limits: {cpu: "2", memory: 6Gi, nvidia.com/gpu: "1"}

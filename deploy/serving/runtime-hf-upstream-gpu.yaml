@@ -1,0 +1,40 @@
+# Variant hf-upstream-gpu (A): upstream kserve/huggingfaceserver:v0.21.0-gpu with its vLLM backend.
+# NOT VERIFIED LIVE: needs a driver reporting CUDA >= 13.3 (image CUDA 13.3.0); this host has CUDA 12.5, so
+# `make prereqs` refuses it and it never ran. The image is pinned by tag only (digest not resolved).
+# scripts/serving.sh refuses it unless ALLOW_UNVERIFIED_VARIANT=1. vLLM flags mirror vllm-cu12
+# (--max-model-len=1024 --gpu-memory-utilization=0.55), passed through the HF server's vLLM engine args.
+# Applied with `kubectl -n llm-team` by scripts/serving.sh up.
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: hf-upstream-gpu
+  annotations:
+    lifecycle.reference/verified-live: "false"   # must equal HF_UPSTREAM_GPU_VERIFIED_LIVE
+spec:
+  supportedModelFormats:
+    - name: huggingface
+      version: "1"
+      autoSelect: true
+  protocolVersions: [v2, v1]
+  containers:
+    - name: kserve-container
+      image: kserve/huggingfaceserver:v0.21.0-gpu
+      imagePullPolicy: IfNotPresent
+      args:
+        - --model_name={{.Name}}
+        - --backend=vllm
+        - --max-model-len=1024
+        - --gpu-memory-utilization=0.55
+      env:
+        - {name: HF_HOME, value: /tmp}
+        - {name: HF_HUB_OFFLINE, value: "1"}
+      ports:
+        - {containerPort: 8080, protocol: TCP}
+      resources:
+        requests: {cpu: "1", memory: 4Gi, nvidia.com/gpu: "1"}
+        limits: {cpu: "2", memory: 6Gi, nvidia.com/gpu: "1"}
+      volumeMounts:
+        - {name: dshm, mountPath: /dev/shm}
+  volumes:
+    - name: dshm
+      emptyDir: {medium: Memory, sizeLimit: 1Gi}

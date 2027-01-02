@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Run one lifecycle Job and return its result (M2).
+# Run one lifecycle Job and return its result (M2; promote added in M3).
 # Usage: scripts/run-job.sh image                 build the trainer image inside minikube if absent
 #        scripts/run-job.sh seed-base             CPU: copy the pinned base model to s3://models/base/<rev>/
 #        scripts/run-job.sh finetune [RUN_ID]     GPU: mints RUN_ID=<ts>-<VARIANT> if not given
 #        scripts/run-job.sh eval RUN_ID           GPU: score base vs adapter of that run, set tag gate
+#        scripts/run-job.sh promote RUN_ID        GPU: merge, upload, register, alias production (needs gate=pass)
 # Steps: trainer image -> ConfigMap lifecycle-code -> (GPU Jobs) wait_gpu_free -> envsubst | apply ->
 # wait Complete/Failed (JOB_TIMEOUT; FailedCreate for > FAILEDCREATE_GRACE s fails) -> print logs -> Job result.
-# Env: NS, VARIANT, JOB_TIMEOUT (s; default seed-base 1800, finetune 2700, eval 1200), GPU_WAIT_TIMEOUT (120),
-#      FAILEDCREATE_GRACE (60), WAIT_INTERVAL (poll seconds, 5).
+# Env: NS, VARIANT, JOB_TIMEOUT (s; default seed-base 1800, finetune 2700, eval 1200, promote 1200),
+#      GPU_WAIT_TIMEOUT (120), FAILEDCREATE_GRACE (60), WAIT_INTERVAL (poll seconds, 5).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,8 +21,8 @@ job="${1:-}"
 case "$job" in
   image | seed-base) ;;
   finetune) RUN_ID="${2:-${RUN_ID:-}}" ;;
-  eval) RUN_ID="${2:-${RUN_ID:-}}"; [ -n "$RUN_ID" ] || die "eval needs RUN_ID (scripts/run-job.sh eval <RUN_ID>)" ;;
-  *) die "usage: scripts/run-job.sh image|seed-base|finetune [RUN_ID]|eval RUN_ID" ;;
+  eval | promote) RUN_ID="${2:-${RUN_ID:-}}"; [ -n "$RUN_ID" ] || die "$job needs RUN_ID (scripts/run-job.sh $job <RUN_ID>)" ;;
+  *) die "usage: scripts/run-job.sh image|seed-base|finetune [RUN_ID]|eval RUN_ID|promote RUN_ID" ;;
 esac
 case "$VARIANT" in good | bad) ;; *) die "VARIANT must be good or bad, got '$VARIANT'" ;; esac
 if [ -n "${RUN_ID:-}" ]; then
@@ -47,12 +48,13 @@ case "$job" in
   seed-base) name=seed-base; gpu=false; timeout="${JOB_TIMEOUT:-1800}"; RUN_ID="" ;;
   finetune) [ -n "$RUN_ID" ] || RUN_ID="$(mint_run_id "$VARIANT")"; name="finetune-$RUN_ID"; timeout="${JOB_TIMEOUT:-2700}" ;;
   eval) name="eval-$RUN_ID"; timeout="${JOB_TIMEOUT:-1200}" ;;
+  promote) name="promote-$RUN_ID"; timeout="${JOB_TIMEOUT:-1200}" ;;
 esac
 export RUN_ID
 
 # ---- code ConfigMap (flat: every module importable from /app) ----------------------
 code=(data/generate.py jobs/common/prompting.py jobs/common/gate.py jobs/common/mlflow_s3.py
-  jobs/seed-base/seed.py jobs/finetune/finetune.py jobs/eval/evaluate.py)
+  jobs/seed-base/seed.py jobs/finetune/finetune.py jobs/eval/evaluate.py jobs/promote/promote.py)
 CODE_SHA256="$(cat "${code[@]}" | sha256sum)" || die "cannot hash job code"
 CODE_SHA256="${CODE_SHA256%% *}"
 export CODE_SHA256

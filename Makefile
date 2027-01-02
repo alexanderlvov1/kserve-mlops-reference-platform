@@ -1,6 +1,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help prereqs foundation verify-m1 clean-spike images-trainer data seed-base finetune eval render lint test-scripts test-py test
+.PHONY: help prereqs foundation verify-m1 clean-spike images-trainer data seed-base finetune eval promote serve serve-down smoke \
+	render lint test-scripts test-py test
 
 help: ## List targets
 	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -33,11 +34,24 @@ eval: ## AC4: eval Job and gate for RUN_ID=<id>
 	@[ -n "$(RUN_ID)" ] || { echo "usage: make eval RUN_ID=<id>" >&2; exit 2; }
 	scripts/run-job.sh eval $(RUN_ID)
 
+promote: ## AC5: merge, upload, register and move alias production for RUN_ID=<id> (run tag gate must be pass)
+	@[ -n "$(RUN_ID)" ] || { echo "usage: make promote RUN_ID=<id>" >&2; exit 2; }
+	scripts/run-job.sh promote $(RUN_ID)
+
+serve: ## AC5: InferenceService for alias production (fails with "no production version" if none), wait Ready
+	scripts/serving.sh up
+
+serve-down: ## Delete the InferenceService and wait until the GPU is free
+	scripts/serving.sh down
+
+smoke: ## AC5: one prompt to the served model from a curl Pod; answer must match the target format
+	scripts/smoke.sh
+
 render: ## Render manifests offline and assert the memory limit-sum
 	scripts/render.sh
 
 lint: ## shellcheck all scripts (skipped if not installed)
-	@if command -v shellcheck >/dev/null; then shellcheck -x scripts/*.sh scripts/lib/*.sh tests/*.sh tests/stubs/* tests/stubs3/*; \
+	@if command -v shellcheck >/dev/null; then shellcheck -x scripts/*.sh scripts/lib/*.sh tests/*.sh tests/stubs/* tests/stubs3/* tests/stubs4/*; \
 	else echo "lint: shellcheck not installed, skipped"; fi
 
 test-scripts: ## Offline script tests (stub binaries on PATH)

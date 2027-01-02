@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Stub curl for scripts/mlflow-api.sh against a fake MLflow registry in $STUB_STATE/mlflow.json:
+#   {"model": true|false, "versions": [{"version": "1", "source": "...", "tags": [{"key":..,"value":..}]}],
+#    "aliases": {"production": "1"}}
+# Accepts only mlflow-api.sh's argument shape and the REST calls scripts/registry.sh makes (else exit 99).
+# Error bodies and codes follow MLflow: missing model 404 RESOURCE_DOES_NOT_EXIST, missing alias 400
+# INVALID_PARAMETER_VALUE "Registered model alias <a> not found." (MLflow server code; not exercised live here).
+# Env: STUB_MLFLOW=down (exit 7 like a refused connection) | 500 (every call) | delete500; STUB_NEXT_PAGE=1.
+echo "curl $*" >>"$STUB_LOG"
+bad() { echo "stub curl: unexpected arguments: $*" >&2; exit 99; }
+[ "$1 $2" = "-sS -o" ] && [ "$4 $5 $6" = "-w %{http_code} -X" ] || bad "$@"
+out="$3" method="$7" url="$8" body=""
+if [ $# -eq 12 ]; then
+  [ "$9" = -H ] && [ "${10}" = "Content-Type: application/json" ] && [ "${11}" = -d ] || bad "$@"
+  body="${12}"
+elif [ $# -ne 8 ]; then bad "$@"; fi
+base="http://127.0.0.1:45678"
+[[ $url == "$base"/* ]] || bad "$@"
+path="${url#"$base"}"
+[ "${STUB_MLFLOW:-}" != down ] || { echo "curl: (7) Failed to connect to 127.0.0.1 port 45678: Connection refused" >&2; exit 7; }
+st="$STUB_STATE/mlflow.json"
+reply() { printf '%s' "$2" >"$out"; printf '%s' "$1"; exit 0; }
+[ "${STUB_MLFLOW:-}" != 500 ] || reply 500 '{"error_code":"INTERNAL_ERROR","message":"stub failure"}'
+M=qwen25-05b-format
+nomodel='{"error_code":"RESOURCE_DOES_NOT_EXIST","message":"Registered Model with name=qwen25-05b-format not found"}'
+vjson='{name: "qwen25-05b-format", version: .version, source: .source, status: "READY", current_stage: "None",
+        tags: (.tags // []), run_id: ""}'
+case "$method $path" in
+  "GET /api/2.0/mlflow/registered-models/alias?name=$M&alias=production")
+    jq -e .model "$st" >/dev/null || reply 404 "$nomodel"
+    v="$(jq -r '.aliases.production // empty' "$st")"
+    [ -n "$v" ] || reply 400 '{"error_code":"INVALID_PARAMETER_VALUE","message":"Registered model alias production not found."}'
+    reply 200 "$(jq -c --arg v "$v" ".versions[] | select(.version == \$v) | {model_version: ($vjson + {aliases: [\"production\"]})}" "$st")" ;;
+  "GET /api/2.0/mlflow/registered-models/get?name=$M")
+    jq -e .model "$st" >/dev/null || reply 404 "$nomodel"
+    reply 200 "$(jq -c '{registered_model: {name: "qwen25-05b-format", aliases: [.aliases | to_entries[] | {alias: .key, version: .value}]}}' "$st")" ;;
+  "GET /api/2.0/mlflow/model-versions/search?filter=name%3D%27$M%27&max_results=1000")
+    reply 200 "$(jq -c --arg np "${STUB_NEXT_PAGE:-}" "{model_versions: [.versions[] | $vjson]} + (if \$np == \"\" then {} else {next_page_token: \"tok\"} end)" "$st")" ;;
+  "DELETE /api/2.0/mlflow/model-versions/delete")
+    [ "${STUB_MLFLOW:-}" != delete500 ] || reply 500 '{"error_code":"INTERNAL_ERROR","message":"stub delete failure"}'
+    [ "$(jq -r .name <<<"$body")" = "$M" ] || bad "$@"
+    v="$(jq -r .version <<<"$body")"
+    jq -e --arg v "$v" 'any(.versions[]; .version == $v)' "$st" >/dev/null ||
+      reply 404 "{\"error_code\":\"RESOURCE_DOES_NOT_EXIST\",\"message\":\"Model Version (name=$M, version=$v) not found\"}"
+    jq --arg v "$v" '.versions |= map(select(.version != $v))' "$st" >"$st.new" && mv "$st.new" "$st"
+    reply 200 '{}' ;;
+  *) bad "$@" ;;
+esac

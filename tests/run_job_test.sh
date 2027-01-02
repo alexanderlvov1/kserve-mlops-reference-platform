@@ -102,6 +102,18 @@ check "present trainer image is not rebuilt" '[ $rc -eq 0 ] && [ "$(calls "image
 new_state; : >"$STUB_STATE/images"; run STUB_BUILD_NOOP=1 -- image
 check "build that leaves no image fails" '[ $rc -ne 0 ] && [[ $out == *"trainer image not in node after build"* ]]'
 
+# ---- promote (M3): GPU Job like eval, code ConfigMap carries promote.py ----------------------------------
+new_state '1\n0'; run -- promote "$RID"
+check "promote waits for the GPU, then applies job/promote-<RUN_ID>" \
+  '[ $rc -eq 0 ] && [ "$(calls "get resourcequota")" -ge 2 ] && grep -q "name: promote-$RID" "$STUB_STATE/applied" && [[ $out == *"job/promote-$RID Complete"* ]]'
+check "promote Job: promote.py, GPU 1, memory limit 6Gi, trainer image" \
+  'grep -q "command: \[python, /app/promote.py\]" "$STUB_STATE/applied" && grep -q "limits: {cpu: \"4\", memory: 6Gi, nvidia.com/gpu: \"1\"}" "$STUB_STATE/applied" && grep -q "image: $IMAGE" "$STUB_STATE/applied"'
+check "code ConfigMap includes jobs/promote/promote.py" 'grep -q -- "--from-file=jobs/promote/promote.py" "$STUB_LOG"'
+new_state 1; run -- promote "$RID"
+check "promote with the GPU busy until timeout fails without applying" '[ $rc -ne 0 ] && [[ $out == *"still in use after 2s"* ]] && ! job_applied'
+new_state; seq_file job '1|\n|Failed'; run -- promote "$RID"
+check "promote Job Failed (e.g. gate refusal) returns non-zero with logs" '[ $rc -ne 0 ] && [[ $out == *"job/promote-$RID Failed"* && $out == *"stub logs"* ]]'
+
 # ---- refusals before any mutation -------------------------------------------------------
 mutations() { grep -cE "kubectl .*(apply|delete|create)|minikube image build" "$STUB_LOG"; }
 new_state; run STUB_CONTEXT=docker-desktop -- eval "$RID"
@@ -110,8 +122,10 @@ new_state; run -- eval
 check "eval without RUN_ID fails" '[ $rc -ne 0 ] && [[ $out == *"eval needs RUN_ID"* ]] && [ "$(mutations)" -eq 0 ]'
 new_state; run -- eval Bad_Run
 check "invalid RUN_ID fails" '[ $rc -ne 0 ] && [[ $out == *"DNS-1123"* ]] && [ "$(mutations)" -eq 0 ]'
-new_state; run -- promote "$RID"
-check "unknown job fails" '[ $rc -ne 0 ] && [[ $out == *"usage:"* ]] && [ "$(mutations)" -eq 0 ]'
+new_state; run -- deploy "$RID"
+check "unknown job fails" '[ $rc -ne 0 ] && [[ $out == *"usage:"*"promote RUN_ID"* ]] && [ "$(mutations)" -eq 0 ]'
+new_state; run -- promote
+check "promote without RUN_ID fails" '[ $rc -ne 0 ] && [[ $out == *"promote needs RUN_ID"* ]] && [ "$(mutations)" -eq 0 ]'
 new_state; run VARIANT=ugly -- finetune
 check "unknown VARIANT fails" '[ $rc -ne 0 ] && [[ $out == *"VARIANT must be good or bad"* ]] && [ "$(mutations)" -eq 0 ]'
 

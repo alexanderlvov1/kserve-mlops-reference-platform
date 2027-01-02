@@ -41,6 +41,27 @@ expect_fail "lock numpy 2 fails"            images/trainer/requirements.lock 's/
 expect_fail "lock transformers drift fails" images/trainer/requirements.lock 's/transformers==4.51.3/transformers==4.52.0/' 'TRAINER_PY_PINS transformers'
 expect_fail "lock index drift fails"        images/trainer/requirements.lock 's/whl\/cu124/whl\/cu121/' 'extra-index-url'
 expect_fail "unpinned lock line fails"      images/trainer/requirements.lock 's/boto3==1.45.11/boto3/' 'unpinned'
+# M3: promote Job term from its manifest; serving runtimes and the InferenceService.
+expect_fail "promote limit 7Gi breaks the sum"  jobs/promote/job.yaml.tmpl 's/memory: 6Gi, nvidia/memory: 7Gi, nvidia/' 'memory-limit sum 11.50Gi'
+expect_fail "promote without a GPU request fails" jobs/promote/job.yaml.tmpl 's/memory: 4Gi, nvidia.com\/gpu: "1"/memory: 4Gi/' 'promote: every term inside max()'
+expect_fail "missing promote Job fails"         jobs/promote/job.yaml.tmpl 's/name: promote-\${RUN_ID}/name: merge-${RUN_ID}/' 'expected object or field missing'
+expect_fail "promote image pull policy fails"   jobs/promote/job.yaml.tmpl 's/imagePullPolicy: Never/imagePullPolicy: Always/' 'imagePullPolicy Never'
+expect_fail "ISVC memory 7Gi breaks the sum"    deploy/serving/inferenceservice.yaml.tmpl 's/memory: 6Gi, nvidia/memory: 7Gi, nvidia/' 'memory-limit sum 11.50Gi'
+expect_fail "ISVC memory differs from runtime"  deploy/serving/inferenceservice.yaml.tmpl 's/memory: 6Gi, nvidia/memory: 5Gi, nvidia/' 'inferenceservice: memory limit 5Gi differs'
+expect_fail "ISVC without a GPU limit fails"    deploy/serving/inferenceservice.yaml.tmpl 's/memory: 6Gi, nvidia.com\/gpu: "1"/memory: 6Gi/' 'inferenceservice: serving must request and limit'
+expect_fail "ISVC without llm-sa fails"         deploy/serving/inferenceservice.yaml.tmpl 's/serviceAccountName: llm-sa/serviceAccountName: default/' 'serviceAccountName llm-sa'
+expect_fail "ISVC with a fixed storageUri fails" deploy/serving/inferenceservice.yaml.tmpl 's/storageUri: \${PROD_URI}/storageUri: s3:\/\/models\/base\//' 'runtime/storageUri/modelFormat'
+expect_fail "ISVC with a fixed runtime fails"   deploy/serving/inferenceservice.yaml.tmpl 's/runtime: \${SERVING_RUNTIME}/runtime: vllm-cu12/' 'runtime/storageUri/modelFormat'
+expect_fail "hf-cu12 runtime memory 7Gi fails"  deploy/serving/runtime-hf-cu12.yaml 's/memory: 6Gi, nvidia/memory: 7Gi, nvidia/' 'memory-limit sum 11.50Gi'
+expect_fail "hf-upstream-gpu without GPU fails" deploy/serving/runtime-hf-upstream-gpu.yaml 's/memory: 6Gi, nvidia.com\/gpu: "1"/memory: 6Gi/' 'runtime hf-upstream-gpu: serving must request'
+expect_fail "hf-cu12 marked verified fails"     deploy/serving/runtime-hf-cu12.yaml 's/verified-live: "false"/verified-live: "true"/' "hf-cu12: verified-live annotation 'true'"
+expect_fail "hf-cu12 verified in env too fails" config/serving-variants.env 's/HF_CU12_VERIFIED_LIVE=false/HF_CU12_VERIFIED_LIVE=true/' "HF_CU12_VERIFIED_LIVE 'true'"
+expect_fail "vllm-cu12 marked unverified fails" deploy/serving/runtime-vllm-cu12.yaml 's/verified-live: "true"/verified-live: "false"/' "vllm-cu12: verified-live annotation 'false'"
+expect_fail "hf-upstream image drift fails"     config/serving-variants.env 's/huggingfaceserver:v0.21.0-gpu/huggingfaceserver:v0.22.0-gpu/' 'runtime-hf-upstream-gpu.yaml image'
+expect_fail "vllm image drift fails"            deploy/serving/runtime-vllm-cu12.yaml 's/v0.8.5.post1@/v0.9.0@/' 'runtime-vllm-cu12.yaml image'
+expect_fail "hf-cu12 model format drift fails"  config/serving-variants.env 's/HF_CU12_MODEL_FORMAT=huggingface/HF_CU12_MODEL_FORMAT=vLLM/' 'does not support HF_CU12_MODEL_FORMAT'
+expect_fail "missing OpenAI path fails"         config/serving-variants.env 's/^HF_CU12_OPENAI_PATH=.*//' 'HF_CU12_OPENAI_PATH missing'
+expect_fail "runtime renamed fails"             deploy/serving/runtime-hf-cu12.yaml 's/name: hf-cu12$/name: hf-cu13/' 'ServingRuntimes'
 
 echo "$pass passed, $failn failed"
 [ "$failn" -eq 0 ]

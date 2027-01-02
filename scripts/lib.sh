@@ -58,7 +58,7 @@ gpu_free_once() {
 wait_gpu_free() {
   local ns=$1 timeout=${2:-120} start=$SECONDS
   until gpu_free_once "$ns"; do
-    ((SECONDS - start < timeout)) || die "GPU in $ns still in use after ${timeout}s"
+    ((SECONDS - start < timeout)) || die "GPU in $ns still in use after ${timeout}s (serving holds it? run: make serve-down)"
     sleep "${WAIT_INTERVAL:-2}"
   done
 }
@@ -87,4 +87,29 @@ normalize() {
     fi
   done <<<"$1"
   printf '\n'
+}
+
+# variant_var <SUFFIX>: <SERVING_VARIANT as VAR prefix>_<SUFFIX> from config/serving-variants.env ('' if unset).
+variant_var() {
+  local v
+  v="$(printf '%s' "$SERVING_VARIANT" | tr '[:lower:]-' '[:upper:]_')_$1"
+  printf '%s' "${!v:-}"
+}
+
+# instruction: INSTRUCTION from jobs/common/prompting.py (the single source for train, eval and smoke).
+instruction() {
+  local s
+  s=$(sed -n 's/^INSTRUCTION = "\(.*\)"$/\1/p' "$ROOT/jobs/common/prompting.py")
+  [[ -n $s ]] || die "INSTRUCTION not found in jobs/common/prompting.py"
+  printf '%s\n' "$s"
+}
+
+# chat_body <model> <sentence>: OpenAI chat request with the messages of build_messages() in prompting.py,
+# temperature 0 (vLLM would otherwise sample with the model's generation_config, U29) and max_tokens 32 (eval's
+# max_new_tokens). tests/normalize_parity_test.sh checks the messages against build_messages().
+chat_body() {
+  local ins
+  ins="$(instruction)" || return 1
+  jq -nc --arg m "$1" --arg c "$ins"$'\n'"$2" \
+    '{model: $m, messages: [{role: "user", content: $c}], temperature: 0, max_tokens: 32}'
 }

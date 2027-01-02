@@ -243,3 +243,21 @@ Not verified: GPU eval/finetune with Windows holding more VRAM; AMD/Intel; eval 
 ### M2 Phase 4 fixes (2027-01-01)
 Architect APPROVE (WATCH), security no blockers, code APPROVE. Fixed: trainer image tag now includes `TRAINER_BASE`; `run-job.sh` refuses to replace a still-running Job and deletes a timed-out Job (it held the GPU); eval requires a FINISHED fine-tune run with `peak_vram_mb` and the same `QWEN_REVISION`; finetune sets tag `ac3_vram` and fails above the 3072 MiB ceiling. Re-run live (rebuilt image): run `20270101-133944-good` peak 2258 MiB, `gate=pass`, repeated eval OK. Wording note: "identical" means the printed summary JSON (em_*, gate, counts) was equal in three evals; `result.json` samples were not saved per run.
 Open (backlog, not fixed): `em_base` > 70 is only a warning; stub kubectl does not check argument strings; Jobs run as root with default SA token and no securityContext; requirements.lock pins direct dependencies only (no hashes), base image by tag; shared ConfigMap `lifecycle-code`; last micro-batch of an epoch is scaled by 1/accum; NS and numeric env not validated before envsubst; `download_prefix` not confined to dest; no linter (shellcheck/ruff) installed.
+
+## M3 results (2027-01-01)
+Live on the user's minikube, vLLM variant `vllm-cu12` (the only variant verified; `hf-cu12` and `hf-upstream-gpu` are manifests only and were never built or run).
+| Check | Result |
+|---|---|
+| `make serve` with no production alias | exit non-zero, "no production version" |
+| `make promote RUN_ID=20270101-133944-good` | Complete in 24 s; merged model checked (20/20 outputs equal to adapter, min 19), 9 objects uploaded and listing matched; version 1, alias `production`, tags `promoted=true`, `lifecycle.run_id` |
+| `make serve` | ISVC `qwen25-format` Ready in 33 s; `storageUri` = `s3://models/qwen25-05b-format/20270101-133944-good/` = alias source |
+| llm-sa -> s3-creds annotations -> storage initializer with S3 auth ON | verified: pod `serviceAccountName=llm-sa`, init `storage-initializer` Completed (this closes the M1 "not verified" item) |
+| `make smoke` (temperature 0) | SMOKE PASS `name=Greta;city=Lisbon;year=1987` |
+| restarts / OOMKilled | 0 / none on the serving pod and on the promote Job |
+After the run `make serve-down` freed the GPU (quota used 0).
+Not verified: promote under a full GPU/Windows VRAM squeeze; MLflow REST error shapes beyond the missing-model case; `SMOKE_IMAGE` pinned by tag only.
+
+### M3 Phase 4 fixes (2027-01-01)
+Architect APPROVE (WATCH), security no blockers, code APPROVE. Fixed: ISVC `deploymentStrategy: Recreate` (a rolling update would need a second GPU pod and stall on quota 1; confirmed live: Deployment strategy is Recreate); `registry.sh gc` refuses while a promote Job is active (and fails if the Job list cannot be read), with stub tests; model versions created with `run_id` (existing version 1 predates this: `run_id` empty); the GPU-wait timeout message hints `make serve-down`. Re-run live: promote again (reused version 1), serve, smoke PASS, first live `registry.sh gc` (deleted 0, alias version kept), serve-down.
+Note: the "no production version" case ran live (no registered model yet) but its output was not saved to `out/`; the "alias missing on an existing model" error shape was checked by a reviewer against MLflow 3.19.0 (HTTP 400 INVALID_PARAMETER_VALUE).
+Backlog (not fixed): re-promoting a run re-merges and overwrites the S3 prefix of an existing version (needs an alias-only rollback); stale extra objects under a RUN_ID prefix block a re-promote; `resolve` ignores version `status` and only warns on `promoted!=true`; `SMOKE_IMAGE` and the hf runtimes' images are tag-pinned; smoke pod has no securityContext; `ISVC_NAME`/`SERVING_VARIANT`/`PROD_VERSION` unvalidated; `download_prefix` not confined to dest; promote `LookupError` shows a traceback; hf-cu12 and hf-upstream-gpu never built or run.

@@ -1,9 +1,12 @@
 # Variant vllm-cu12 exactly as run in M0.3b (docs/measurements.md). image/command/args mirror
-# config/serving-variants.env; `make render` asserts the image matches. Applied with `kubectl -n llm-team`.
+# config/serving-variants.env; `make render` asserts image, command and args match. The ISVC template
+# (inferenceservice.yaml.tmpl) repeats the resources below; `make render` asserts they are equal. Applied with `kubectl -n llm-team`.
 apiVersion: serving.kserve.io/v1alpha1
 kind: ServingRuntime
 metadata:
   name: vllm-cu12
+  annotations:
+    lifecycle.reference/verified-live: "true"   # M0.3b; must equal VLLM_CU12_VERIFIED_LIVE
 spec:
   supportedModelFormats:
     - name: vLLM

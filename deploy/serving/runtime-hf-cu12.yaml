@@ -1,0 +1,38 @@
+# Variant hf-cu12 (fallback D): KServe's HF server with torch swapped to a CUDA 12.x build (images/hf-cu12/Dockerfile).
+# NOT VERIFIED LIVE: the image was never built and this runtime never ran (manifest only, M3). scripts/serving.sh
+# refuses it unless ALLOW_UNVERIFIED_VARIANT=1. Args follow the upstream kserve-huggingfaceserver runtime
+# (KServe v0.21.0 charts/kserve-runtime-configs) plus --backend=huggingface (no vLLM in this image).
+# OpenAI path: HF_CU12_OPENAI_PATH (/openai/v1/chat/completions, KServe's OPENAI_ROUTE_PREFIX, not run here).
+# Applied with `kubectl -n llm-team` by scripts/serving.sh up.
+apiVersion: serving.kserve.io/v1alpha1
+kind: ServingRuntime
+metadata:
+  name: hf-cu12
+  annotations:
+    lifecycle.reference/verified-live: "false"   # must equal HF_CU12_VERIFIED_LIVE
+spec:
+  supportedModelFormats:
+    - name: huggingface
+      version: "1"
+      autoSelect: true
+  protocolVersions: [v2, v1]
+  containers:
+    - name: kserve-container
+      image: hf-cu12:v0.21.0-torch2.11.0
+      imagePullPolicy: Never   # built inside minikube, never pushed
+      args:
+        - --model_name={{.Name}}
+        - --backend=huggingface
+      env:
+        - {name: HF_HOME, value: /tmp}
+        - {name: HF_HUB_OFFLINE, value: "1"}
+      ports:
+        - {containerPort: 8080, protocol: TCP}
+      resources:
+        requests: {cpu: "1", memory: 4Gi, nvidia.com/gpu: "1"}
+        limits: {cpu: "2", memory: 6Gi, nvidia.com/gpu: "1"}
+      volumeMounts:
+        - {name: dshm, mountPath: /dev/shm}
+  volumes:
+    - name: dshm
+      emptyDir: {medium: Memory, sizeLimit: 1Gi}

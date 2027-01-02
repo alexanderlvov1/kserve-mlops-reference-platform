@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Stateful stub for tests/{registry,serving,smoke}_test.sh. Matches the WHOLE argument string of every call the
+# scripts make (anything else exits 99), and answers in real kubectl's output formats. Calls go to $STUB_LOG.
+# State in $STUB_STATE:
+#   isvc      JSON of the InferenceService qwen25-format (absent = NotFound); apply -f - of an ISVC writes it
+#   quota     used requests.nvidia.com/gpu per read (sequence: first line popped, last line sticks; absent = NotFound)
+#   pods      GPU pod listing in gpu_free_once format per read (sequence; "\n" escapes expanded)
+#   phase     smoke pod phase per read (sequence)
+#   podlogs   smoke pod logs
+#   applied   everything passed to apply -f - (appended)
+# Env: STUB_CONTEXT, STUB_DELETE_FAIL, STUB_WAIT_FAIL, STUB_READBACK_URI (storageUri reported after wait),
+#      STUB_ISVC_READY (Ready status written on apply, default True).
+echo "kubectl $*" >>"$STUB_LOG"
+pop() {
+  local f="$STUB_STATE/$1"
+  head -n1 "$f"
+  if [ "$(wc -l <"$f")" -gt 1 ]; then sed -i 1d "$f"; fi
+}
+NS=llm-team ISVC=qwen25-format POD=qwen25-format-smoke
+PODS_JP='{range .items[*]}{.status.phase}{" "}{range .spec.initContainers[*]}{.resources.requests.nvidia\.com/gpu}{.resources.limits.nvidia\.com/gpu}{" "}{end}{range .spec.containers[*]}{.resources.requests.nvidia\.com/gpu}{.resources.limits.nvidia\.com/gpu}{" "}{end}{"\n"}{end}'
+notfound() { echo "Error from server (NotFound): $1 \"$2\" not found" >&2; exit 1; }
+
+case "$*" in
+  "config current-context") echo "${STUB_CONTEXT:-minikube}" ;;
+  "-n $NS port-forward --address 127.0.0.1 svc/mlflow :5000")
+    echo "Forwarding from 127.0.0.1:45678 -> 5000"
+    exec sleep 30 ;;
+  "-n $NS get resourcequota kserve-platform-quota -o jsonpath={.status.used.requests\.nvidia\.com/gpu}")
+    [ -f "$STUB_STATE/quota" ] || notfound resourcequotas kserve-platform-quota
+    printf '%s' "$(pop quota)" ;;
+  "-n $NS get jobs -l lifecycle/step=promote -o json")
+    [ -z "${STUB_JOBS_FAIL:-}" ] || { echo "error: connection refused" >&2; exit 1; }
+    printf '{"items":[{"status":{"active":%s}}]}\n' "${STUB_PROMOTE_ACTIVE:-0}" ;;
+  "-n $NS get pods -o jsonpath=$PODS_JP") printf '%b' "$(pop pods)" ;;
+  "-n $NS delete inferenceservice $ISVC --ignore-not-found --wait=true --timeout=120s")
+    [ -z "${STUB_DELETE_FAIL:-}" ] || { echo "error: timed out waiting for the condition" >&2; exit 1; }
+    if [ -f "$STUB_STATE/isvc" ]; then rm "$STUB_STATE/isvc"; echo "inferenceservice.serving.kserve.io \"$ISVC\" deleted"; fi ;;
+  "-n $NS get inferenceservice $ISVC --ignore-not-found -o json")
+    if [ -f "$STUB_STATE/isvc" ]; then cat "$STUB_STATE/isvc"; fi ;;
+  "-n $NS get inferenceservice $ISVC -o json")
+    [ -f "$STUB_STATE/isvc" ] || notfound inferenceservices.serving.kserve.io "$ISVC"
+    if [ -n "${STUB_READBACK_URI:-}" ]; then
+      jq --arg u "$STUB_READBACK_URI" '.spec.predictor.model.storageUri = $u' "$STUB_STATE/isvc"
+    else
+      cat "$STUB_STATE/isvc"
+    fi ;;
+  "-n $NS apply -f deploy/serving/runtime-"*".yaml")
+    f="${!#}"
+    [ -f "$f" ] || { echo "error: the path \"$f\" does not exist" >&2; exit 1; }
+    echo "servingruntime.serving.kserve.io/$(basename "$f" .yaml | sed 's/^runtime-//') configured" ;;
+  "-n $NS apply -f -")
+    doc="$(cat)"
+    { printf '%s\n' "$doc"; echo "---"; } >>"$STUB_STATE/applied"
+    json="$(python3 -I -c 'import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin)))' <<<"$doc")" ||
+      { echo "error: error parsing STDIN" >&2; exit 1; }
+    kind="$(jq -r .kind <<<"$json")" name="$(jq -r .metadata.name <<<"$json")"
+    case "$kind" in
+      InferenceService)
+        jq --arg r "${STUB_ISVC_READY:-True}" '.status = {conditions: [{type: "Ready", status: $r}]}' <<<"$json" >"$STUB_STATE/isvc"
+        echo "inferenceservice.serving.kserve.io/$name created" ;;
+      Pod) echo "pod/$name created" ;;
+      *) echo "stub kubectl: unexpected kind $kind" >&2; exit 99 ;;
+    esac ;;
+  "-n $NS wait --for=condition=Ready inferenceservice/$ISVC --timeout=600s")
+    [ -f "$STUB_STATE/isvc" ] || notfound inferenceservices.serving.kserve.io "$ISVC"
+    [ -z "${STUB_WAIT_FAIL:-}" ] || { echo "error: timed out waiting for the condition on inferenceservices/$ISVC" >&2; exit 1; }
+    echo "inferenceservice.serving.kserve.io/$ISVC condition met" ;;
+  "-n $NS delete pod $POD --ignore-not-found --wait=true" | "-n $NS delete pod $POD --ignore-not-found --wait=false") ;;
+  "-n $NS get pod $POD -o jsonpath={.status.phase}") printf '%s' "$(pop phase)" ;;
+  "-n $NS logs pod/$POD") cat "$STUB_STATE/podlogs" ;;
+  *) echo "stub kubectl: unexpected arguments: $*" >&2; exit 99 ;;
+esac
